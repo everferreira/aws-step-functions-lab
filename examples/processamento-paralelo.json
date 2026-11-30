@@ -1,0 +1,86 @@
+{
+  "Comment": "Workflow de processamento paralelo de dados do cliente",
+  "StartAt": "PrepararDados",
+  "States": {
+    "PrepararDados": {
+      "Type": "Pass",
+      "Result": {
+        "clienteId": "CLI-001",
+        "nome": "Maria Silva"
+      },
+      "ResultPath": "$.dadosCliente",
+      "Next": "ProcessarEmParalelo"
+    },
+    "ProcessarEmParalelo": {
+      "Type": "Parallel",
+      "Branches": [
+        {
+          "StartAt": "AnalisarCredito",
+          "States": {
+            "AnalisarCredito": {
+              "Type": "Task",
+              "Resource": "arn:aws:lambda:us-east-1:123456789012:function:analisarCredito",
+              "TimeoutSeconds": 30,
+              "Retry": [
+                {
+                  "ErrorEquals": ["States.Timeout"],
+                  "IntervalSeconds": 2,
+                  "MaxAttempts": 2
+                }
+              ],
+              "End": true
+            }
+          }
+        },
+        {
+          "StartAt": "ConsultarHistorico",
+          "States": {
+            "ConsultarHistorico": {
+              "Type": "Task",
+              "Resource": "arn:aws:lambda:us-east-1:123456789012:function:consultarHistorico",
+              "TimeoutSeconds": 30,
+              "End": true
+            }
+          }
+        },
+        {
+          "StartAt": "VerificarDocumentacao",
+          "States": {
+            "VerificarDocumentacao": {
+              "Type": "Task",
+              "Resource": "arn:aws:lambda:us-east-1:123456789012:function:verificarDocumentos",
+              "TimeoutSeconds": 30,
+              "End": true
+            }
+          }
+        }
+      ],
+      "ResultPath": "$.resultadosParalelos",
+      "Next": "ConsolidarResultados"
+    },
+    "ConsolidarResultados": {
+      "Type": "Task",
+      "Resource": "arn:aws:lambda:us-east-1:123456789012:function:consolidarAnalise",
+      "Next": "DecisaoFinal"
+    },
+    "DecisaoFinal": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.resultadosParalelos[0].score",
+          "NumericGreaterThanEquals": 700,
+          "Next": "Aprovado"
+        }
+      ],
+      "Default": "Reprovado"
+    },
+    "Aprovado": {
+      "Type": "Succeed"
+    },
+    "Reprovado": {
+      "Type": "Fail",
+      "Error": "CreditoInsuficiente",
+      "Cause": "Score de credito abaixo do minimo exigido"
+    }
+  }
+}

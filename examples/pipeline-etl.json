@@ -1,0 +1,108 @@
+{
+  "Comment": "Pipeline ETL completo: extracao, transformacao e carga com notificacao",
+  "StartAt": "ExtrairDados",
+  "States": {
+    "ExtrairDados": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::glue:startJobRun.sync",
+      "Parameters": {
+        "JobName": "extracao-dados-fontes",
+        "Arguments": {
+          "--data_type": "vendas",
+          "--periodo": "2026-11"
+        }
+      },
+      "TimeoutSeconds": 600,
+      "Retry": [
+        {
+          "ErrorEquals": ["Glue.ConcurrentRunsExceededException"],
+          "IntervalSeconds": 30,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "NotificarFalhaETL"
+        }
+      ],
+      "Next": "TransformarDados"
+    },
+    "TransformarDados": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::glue:startJobRun.sync",
+      "Parameters": {
+        "JobName": "transformacao-dados",
+        "Arguments": {
+          "--input_bucket": "s3://datalake-raw/vendas/",
+          "--output_bucket": "s3://datalake-stage/vendas/"
+        }
+      },
+      "TimeoutSeconds": 900,
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "NotificarFalhaETL"
+        }
+      ],
+      "Next": "CarregarDados"
+    },
+    "CarregarDados": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::athena:startQueryExecution.sync",
+      "Parameters": {
+        "QueryString": "INSERT INTO database.vendas SELECT * FROM stage.vendas",
+        "WorkGroup": "etl-workgroup",
+        "ResultConfiguration": {
+          "OutputLocation": "s3://datalake-results/athena/"
+        }
+      },
+      "TimeoutSeconds": 300,
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "NotificarFalhaETL"
+        }
+      ],
+      "Next": "ValidarQualidade"
+    },
+    "ValidarQualidade": {
+      "Type": "Task",
+      "Resource": "arn:aws:lambda:us-east-1:123456789012:function:validarQualidadeDados",
+      "TimeoutSeconds": 60,
+      "Next": "NotificarSucessoETL"
+    },
+    "NotificarSucessoETL": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::sns:publish",
+      "Parameters": {
+        "TopicArn": "arn:aws:sns:us-east-1:123456789012:topic-etl-status",
+        "Message": {
+          "status": "sucesso",
+          "pipeline": "ETL Vendas Novembro 2026",
+          "timestamp.$": "$$.State.EnteredTime"
+        }
+      },
+      "End": true
+    },
+    "NotificarFalhaETL": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::sns:publish",
+      "Parameters": {
+        "TopicArn": "arn:aws:sns:us-east-1:123456789012:topic-etl-status",
+        "Message": {
+          "status": "falha",
+          "pipeline": "ETL Vendas Novembro 2026",
+          "erro.$": "$.error"
+        }
+      },
+      "Next": "FinalizarFalha"
+    },
+    "FinalizarFalha": {
+      "Type": "Fail",
+      "Error": "PipelineETLFalhou",
+      "Cause": "Erro durante execucao do pipeline ETL"
+    }
+  }
+}

@@ -1,0 +1,95 @@
+{
+  "Comment": "Workflow de aprovacao de pedido com aprovacao humana (Wait for Callback)",
+  "StartAt": "ValidarPedido",
+  "States": {
+    "ValidarPedido": {
+      "Type": "Task",
+      "Resource": "arn:aws:lambda:us-east-1:123456789012:function:validarPedido",
+      "TimeoutSeconds": 10,
+      "Retry": [
+        {
+          "ErrorEquals": ["States.Timeout"],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 2,
+          "BackoffRate": 1.5
+        }
+      ],
+      "Next": "VerificarValor"
+    },
+    "VerificarValor": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.valor",
+          "NumericGreaterThanEquals": 5000,
+          "Next": "SolicitarAprovacaoGerente"
+        }
+      ],
+      "Default": "ProcessarPagamento"
+    },
+    "SolicitarAprovacaoGerente": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::sns:publish.waitForTaskToken",
+      "Parameters": {
+        "TopicArn": "arn:aws:sns:us-east-1:123456789012:topicAprovacaoGerente",
+        "Message": {
+          "pedidoId.$": "$.pedidoId",
+          "valor.$": "$.valor",
+          "taskToken.$": "$$.Task.Token"
+        }
+      },
+      "TimeoutSeconds": 86400,
+      "Next": "VerificarAprovacao"
+    },
+    "VerificarAprovacao": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.aprovado",
+          "BooleanEquals": true,
+          "Next": "ProcessarPagamento"
+        }
+      ],
+      "Default": "PedidoRejeitado"
+    },
+    "ProcessarPagamento": {
+      "Type": "Task",
+      "Resource": "arn:aws:lambda:us-east-1:123456789012:function:processarPagamento",
+      "Retry": [
+        {
+          "ErrorEquals": ["States.TaskFailed"],
+          "IntervalSeconds": 3,
+          "MaxAttempts": 3,
+          "BackoffRate": 2.0
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "Next": "NotificarFalhaPagamento"
+        }
+      ],
+      "Next": "NotificarSucesso"
+    },
+    "NotificarSucesso": {
+      "Type": "Task",
+      "Resource": "arn:aws:lambda:us-east-1:123456789012:function:notificarCliente",
+      "End": true
+    },
+    "PedidoRejeitado": {
+      "Type": "Task",
+      "Resource": "arn:aws:lambda:us-east-1:123456789012:function:notificarRejeicao",
+      "Next": "FinalizarRejeitado"
+    },
+    "NotificarFalhaPagamento": {
+      "Type": "Task",
+      "Resource": "arn:aws:lambda:us-east-1:123456789012:function:notificarErro",
+      "Next": "FinalizarRejeitado"
+    },
+    "FinalizarRejeitado": {
+      "Type": "Fail",
+      "Error": "PedidoRejeitado",
+      "Cause": "Pedido nao aprovado ou falha no processamento"
+    }
+  }
+}

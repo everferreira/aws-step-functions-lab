@@ -1,0 +1,74 @@
+{
+  "Comment": "Workflow de processamento em lote usando Map state",
+  "StartAt": "ValidarLote",
+  "States": {
+    "ValidarLote": {
+      "Type": "Pass",
+      "Result": {
+        "loteId": "LOTE-2026-001",
+        "itens": [
+          { "id": "001", "tipo": "documento", "url": "s3://bucket/doc1.pdf" },
+          { "id": "002", "tipo": "documento", "url": "s3://bucket/doc2.pdf" },
+          { "id": "003", "tipo": "imagem", "url": "s3://bucket/img1.png" },
+          { "id": "004", "tipo": "planilha", "url": "s3://bucket/plan1.xlsx" },
+          { "id": "005", "tipo": "documento", "url": "s3://bucket/doc3.pdf" }
+        ]
+      },
+      "ResultPath": "$.lote",
+      "Next": "ProcessarLote"
+    },
+    "ProcessarLote": {
+      "Type": "Map",
+      "ItemProcessor": {
+        "ProcessorConfig": {
+          "Mode": "INLINE"
+        },
+        "StartAt": "ProcessarItem",
+        "States": {
+          "ProcessarItem": {
+            "Type": "Task",
+            "Resource": "arn:aws:lambda:us-east-1:123456789012:function:processarDocumento",
+            "TimeoutSeconds": 60,
+            "Retry": [
+              {
+                "ErrorEquals": ["States.Timeout"],
+                "IntervalSeconds": 3,
+                "MaxAttempts": 2,
+                "BackoffRate": 2.0
+              }
+            ],
+            "Catch": [
+              {
+                "ErrorEquals": ["States.ALL"],
+                "Next": "RegistrarFalha"
+              }
+            ],
+            "Next": "RegistrarSucesso"
+          },
+          "RegistrarSucesso": {
+            "Type": "Pass",
+            "Result": { "status": "processado" },
+            "ResultPath": "$.resultado",
+            "End": true
+          },
+          "RegistrarFalha": {
+            "Type": "Pass",
+            "Result": { "status": "falha" },
+            "ResultPath": "$.resultado",
+            "End": true
+          }
+        }
+      },
+      "ItemsPath": "$.lote.itens",
+      "MaxConcurrency": 3,
+      "ResultPath": "$.resultadosLote",
+      "Next": "GerarRelatorio"
+    },
+    "GerarRelatorio": {
+      "Type": "Task",
+      "Resource": "arn:aws:lambda:us-east-1:123456789012:function:gerarRelatorio",
+      "InputPath": "$.resultadosLote",
+      "End": true
+    }
+  }
+}
